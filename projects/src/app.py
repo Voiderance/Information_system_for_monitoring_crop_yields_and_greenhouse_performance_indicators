@@ -1,5 +1,6 @@
 """Общее меню мониторинга теплицы."""
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -22,6 +23,25 @@ def enter_manually():
     print(f"Показание сохранено. Номер записи: {reading_id}.")
 
 
+def show_manual_readings():
+    if not manual.DATABASE.exists():
+        print("Ручных показаний пока нет.")
+        return
+
+    with closing(sqlite3.connect(manual.DATABASE)) as connection:
+        rows = connection.execute("""
+            SELECT id, greenhouse_id, indicator, measured_at, value
+            FROM readings
+            WHERE source = 'manual'
+            ORDER BY id DESC
+            LIMIT 10
+        """).fetchall()
+    if not rows:
+        print("Ручных показаний пока нет.")
+    for reading_id, greenhouse_id, indicator, measured_at, value in rows:
+        print(f"№ {reading_id} | теплица {greenhouse_id} | {measured_at[:10]} | {indicator}: {value:g}")
+
+
 def load_packet():
     path = Path(input("Путь к JSON-файлу: ").strip().strip('"'))
     with path.open(encoding="utf-8-sig") as file:
@@ -38,6 +58,7 @@ def import_sensor_packet():
 def main():
     actions = {
         "1": ("Ручной ввод показаний", enter_manually),
+        "3": ("Последние ручные показания", show_manual_readings),
         "2": ("Загрузить пакет датчика", import_sensor_packet),
     }
 
