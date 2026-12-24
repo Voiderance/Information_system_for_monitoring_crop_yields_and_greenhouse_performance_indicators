@@ -10,7 +10,7 @@ from modules.sensor_import import main as sensor
 from modules.threshold_alerts import main as alerts
 
 
-TITLE = "Главное меню"
+TITLE = "Показания теплицы"
 
 
 def enter_manually():
@@ -49,10 +49,13 @@ def load_packet():
 
 
 def import_sensor_packet():
-    greenhouse_id, saved, anomalies = sensor.store_packet(load_packet())
+    greenhouse_id, saved, readings = sensor.import_readings(load_packet())
     print(f"Теплица {greenhouse_id}. Новых показаний: {saved}.")
-    if anomalies:
-        print("Аномалии: " + ", ".join(anomalies))
+    for reading in readings:
+        bounds = sensor.LIMITS[reading["indicator"]]
+        message = alerts.check_sensor_reading(reading, *bounds)
+        if message:
+            print(message)
 
 
 def main():

@@ -49,22 +49,16 @@ def parse_packet(packet):
     return sensor_id, measured_at, checked
 
 
-def store_packet(packet):
+def import_readings(packet):
     sensor_id, measured_at, readings = parse_packet(packet)
     if sensor_id not in REGISTERED_SENSORS:
         raise ValueError(f"Неизвестный источник данных — {sensor_id}.")
 
     greenhouse_id = REGISTERED_SENSORS[sensor_id]
-    rows = []
-    anomalies = []
-    for indicator, value in readings.items():
-        minimum, maximum = LIMITS[indicator]
-        anomaly = not minimum <= value <= maximum
-        rows.append((greenhouse_id, sensor_id, indicator, measured_at, value, anomaly))
-        if anomaly:
-            anomalies.append(indicator)
-
+    saved = 0
+    result = []
     with closing(sqlite3.connect(DATABASE)) as connection, connection:
+        connection.row_factory = sqlite3.Row
         connection.execute("""
             CREATE TABLE IF NOT EXISTS readings (
                 id INTEGER PRIMARY KEY,
@@ -77,12 +71,27 @@ def store_packet(packet):
                 UNIQUE(sensor_id, indicator, measured_at)
             )
         """)
-        cursor = connection.executemany("""
-            INSERT INTO readings (greenhouse_id, sensor_id, indicator, measured_at, value, anomaly)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(sensor_id, indicator, measured_at) DO NOTHING
-        """, rows)
-        return greenhouse_id, cursor.rowcount, anomalies
+        for indicator, value in readings.items():
+            minimum, maximum = LIMITS[indicator]
+            cursor = connection.execute("""
+                INSERT INTO readings (greenhouse_id, sensor_id, indicator, measured_at, value, anomaly)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(sensor_id, indicator, measured_at) DO NOTHING
+            """, (greenhouse_id, sensor_id, indicator, measured_at, value, not minimum <= value <= maximum))
+            saved += cursor.rowcount
+            row = connection.execute("""
+                SELECT greenhouse_id, sensor_id, indicator, measured_at, value, anomaly
+                FROM readings WHERE sensor_id = ? AND indicator = ? AND measured_at = ?
+            """, (sensor_id, indicator, measured_at)).fetchone()
+            result.append(dict(row))
+
+    return greenhouse_id, saved, result
+
+
+def store_packet(packet):
+    greenhouse_id, saved, readings = import_readings(packet)
+    anomalies = [reading["indicator"] for reading in readings if reading["anomaly"]]
+    return greenhouse_id, saved, anomalies
 
 
 def main():
