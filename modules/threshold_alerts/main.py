@@ -97,6 +97,73 @@ def retry_delivery(connection):
     )
 
 
+def run_operation(operation):
+    with closing(sqlite3.connect(DATABASE)) as connection, connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY,
+                greenhouse_id INTEGER NOT NULL,
+                sensor_id TEXT NOT NULL,
+                indicator TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                value REAL NOT NULL,
+                first_at TEXT NOT NULL,
+                last_at TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                status TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1
+            )
+        """)
+        return operation(connection)
+
+
+def check_sensor_reading(reading, minimum, maximum):
+    args = argparse.Namespace(
+        greenhouse=reading["greenhouse_id"],
+        sensor=reading["sensor_id"],
+        indicator=reading["indicator"],
+        value=reading["value"],
+        minimum=minimum,
+        maximum=maximum,
+        at=reading["measured_at"],
+        channel_down=False,
+    )
+    measured_at = parse_measurement(args)
+    key = (args.greenhouse, args.sensor, args.indicator)
+
+    def handle(connection):
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS sensor_progress (
+                greenhouse_id INTEGER NOT NULL,
+                sensor_id TEXT NOT NULL,
+                indicator TEXT NOT NULL,
+                last_at TEXT NOT NULL,
+                PRIMARY KEY (greenhouse_id, sensor_id, indicator)
+            )
+        """)
+        previous = connection.execute("""
+            SELECT last_at FROM sensor_progress
+            WHERE greenhouse_id = ? AND sensor_id = ? AND indicator = ?
+        """, key).fetchone()
+        if previous is not None and measured_at <= previous["last_at"]:
+            return None
+
+        message = process_measurement(connection, args)
+        connection.execute("""
+            INSERT INTO sensor_progress (greenhouse_id, sensor_id, indicator, last_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(greenhouse_id, sensor_id, indicator)
+            DO UPDATE SET last_at = excluded.last_at
+        """, (*key, measured_at))
+        if reading["anomaly"]:
+            return message
+        return None
+
+    return run_operation(handle)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Проверка порогов и создание уведомлений.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -113,28 +180,10 @@ def main():
     args = parser.parse_args()
 
     try:
-        with closing(sqlite3.connect(DATABASE)) as connection, connection:
-            connection.row_factory = sqlite3.Row
-            connection.execute("BEGIN IMMEDIATE")
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS alerts (
-                    id INTEGER PRIMARY KEY,
-                    greenhouse_id INTEGER NOT NULL,
-                    sensor_id TEXT NOT NULL,
-                    indicator TEXT NOT NULL,
-                    direction TEXT NOT NULL,
-                    value REAL NOT NULL,
-                    first_at TEXT NOT NULL,
-                    last_at TEXT NOT NULL,
-                    recipient TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 1
-                )
-            """)
-            if args.command == "check":
-                message = process_measurement(connection, args)
-            else:
-                message = retry_delivery(connection)
+        if args.command == "check":
+            message = run_operation(lambda connection: process_measurement(connection, args))
+        else:
+            message = run_operation(retry_delivery)
     except (ValueError, sqlite3.Error) as error:
         print(f"Операция отклонена. {error}", file=sys.stderr)
         return 1
