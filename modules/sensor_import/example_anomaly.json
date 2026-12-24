@@ -1,0 +1,9 @@
+{
+  "sensor_id": "S-01",
+  "measured_at": "2026-12-24T12:06:00+03:00",
+  "readings": {
+    "temperature": 51,
+    "humidity": 70,
+    "illuminance": 15000
+  }
+}
