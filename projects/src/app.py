@@ -9,7 +9,7 @@ from modules.sensor_import import main as sensor
 from modules.threshold_alerts import main as alerts
 
 
-TITLE = "Главное меню"
+TITLE = "Уведомления теплицы"
 
 
 def enter_manually():
@@ -39,6 +39,7 @@ def main():
     actions = {
         "1": ("Ручной ввод показаний", enter_manually),
         "2": ("Загрузить пакет датчика", import_sensor_packet),
+        "4": ("Повторить доставку уведомлений", retry_notifications),
     }
 
     while True:
@@ -61,6 +62,10 @@ def main():
         except (EOFError, KeyboardInterrupt):
             print()
             return
+
+
+def retry_notifications():
+    print(alerts.run_operation(alerts.retry_delivery))
 
 
 if __name__ == "__main__":
